@@ -198,6 +198,69 @@ export function sortGoals(goals, progress) {
     Number(reached(a)) - Number(reached(b)) || String(b.created_at).localeCompare(String(a.created_at)));
 }
 
+/** What is put toward a goal when `points` are asked for: no more than maxAllocation allows. */
+export function allocationAmount(points, view, available) {
+  return Math.min(points, maxAllocation(view, available));
+}
+
+/**
+ * When a goal whose cost was edited counts as reached: lowering the cost can
+ * complete a goal, raising it can reopen one, and one already reached keeps
+ * the day it was.
+ */
+export function attainedAtFor(cost, allocated, existing, now) {
+  return goalView({ cost_points: cost }, allocated).reached ? (existing?.attained_at || now) : null;
+}
+
+/** The totals once `put` points go back from a goal to the balance. */
+export function totalsAfterReturn(totals, put) {
+  return { ...totals, spent: Math.max(0, totals.spent - put) };
+}
+
+// ── Reading and telling ──────────────────────────────────────────────────────
+
+const total = (rows) => Number(rows[0]?.total) || 0;
+
+/** The first-render reads' SUMs, as balance() takes them. */
+export function totalsFromReads(r) {
+  return {
+    self: total(r.entriesTotal), direct: total(r.directTotal), open: total(r.openTotal),
+    auto: total(r.autoTotal), spent: total(r.spentTotal),
+  };
+}
+
+/** goal id → points put toward it. */
+export function progressFromRows(rows) {
+  return new Map(rows.map(row => [row.goal_id, Number(row.points) || 0]));
+}
+
+/** What the Earn form will do with the chosen verifier, in words. */
+export function choiceCopy(choice, nameOf) {
+  if (choice.mode === MODE_PERSON) {
+    const name = nameOf(choice.verifierId);
+    return { button: `Send to ${name}`, hint: `Only you and ${name} see this. The points count once ${name} approves them.` };
+  }
+  if (choice.mode === MODE_ANYONE) {
+    return { button: "Post for anyone", hint: "Everyone here sees this. The points count once the first person approves them." };
+  }
+  return { button: "Log points", hint: "Only you see this. The points count right away." };
+}
+
+/** What the claimant is told about a decision. */
+export function decisionNotice(name, approve, granted) {
+  return approve
+    ? { title: "Points verified ✅", body: `${name} approved ${formatPoints(granted)}.` }
+    : { title: "Points not approved", body: `${name} did not approve your claim.` };
+}
+
+/** Who is asked to verify an earn, and how it reads; null when nobody is. */
+export function verifyRequest(sent, name, anyoneIds) {
+  const ask = { title: "Points to verify", body: `${name} asks for ${formatPoints(sent.points)}: ${sent.note}` };
+  if (sent.mode === MODE_PERSON) return { ...ask, audience: [sent.verifierId] };
+  if (sent.mode === MODE_ANYONE && anyoneIds.length) return { ...ask, audience: anyoneIds };
+  return null;
+}
+
 // ── Search ───────────────────────────────────────────────────────────────────
 
 /** Everything a member might type to find a feed item: what they did, how it

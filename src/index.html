@@ -136,13 +136,19 @@ import {
 import {
   MAX_POINTS, MODE_NONE, MODE_PERSON, MODE_ANYONE,
   clampPoints, formatPoints, balance,
-  verifierChoices, normalizePrefs, choiceValue, parseChoice,
+  verifierChoices, normalizePrefs, choiceValue, parseChoice, choiceCopy, verifyRequest, decisionNotice,
   decisionsByClaim, canDecideDirect, canDecideOpen, canWithdraw,
   activityFeed, pendingPoints, itemStatus, toVerify,
-  goalView, maxAllocation, sortGoals, searchableFields,
+  goalView, maxAllocation, allocationAmount, attainedAtFor, sortGoals, searchableFields,
+  totalsFromReads, totalsAfterReturn, progressFromRows,
   outcomeUnknown, storedDiffers, SAVED_AS_FIRST, failureLine, isDuplicate,
 } from "./logic.js";
 import { firstRenderBatch, namedResults } from "./reads.js";
+import {
+  insertEarned, earnedRow, findEarnedBatch, foundEarned, earnedAs, savePrefs,
+  decideDirectBatch, insertDecision, withdrawDirectBatch,
+  insertGoal, updateGoal, allocateBatch, takeBackBatch,
+} from "./writes.js";
 import { medalBird, targetBird } from "./art.js";
 
 // --- Hub runtime globals (empty in demo mode) --------------------------------
@@ -288,19 +294,15 @@ async function loadData() {
   const id = me()?.id;
   if (!id) return;
   const r = namedResults(await db.batch(firstRenderBatch(id)));
-  const total = (rows) => Number(rows[0]?.total) || 0;
   prefsRow = r.prefs[0] ?? null;
   entries = r.entries;
   directClaims = r.directClaims;
   openClaims = r.openClaims;
   openDecisions = r.openDecisions;
   goals = r.goals;
-  goalProgress = new Map(r.goalProgress.map(row => [row.goal_id, Number(row.points) || 0]));
+  goalProgress = progressFromRows(r.goalProgress);
   autoAwards = r.autoAwards;
-  totals = {
-    self: total(r.entriesTotal), direct: total(r.directTotal), open: total(r.openTotal),
-    auto: total(r.autoTotal), spent: total(r.spentTotal),
-  };
+  totals = totalsFromReads(r);
 }
 
 async function refresh() {
@@ -386,11 +388,8 @@ async function rememberChoice(choice) {
   if (current.mode === choice.mode && current.verifierId === choice.verifierId) return;
   const row = { member_id: who.id, verifier_mode: choice.mode, verifier_id: choice.verifierId || null, updated_at: nowIso() };
   try {
-    if (prefsRow) {
-      await db("UPDATE app_earn_it__prefs SET verifier_mode = ?, verifier_id = ?, updated_at = ? WHERE member_id = ?", [row.verifier_mode, row.verifier_id, row.updated_at, who.id]);
-    } else {
-      await db("INSERT INTO app_earn_it__prefs (member_id, verifier_mode, verifier_id, updated_at) VALUES (?, ?, ?, ?)", [row.member_id, row.verifier_mode, row.verifier_id, row.updated_at]);
-    }
+    const { sql, params } = savePrefs(row, !!prefsRow);
+    await db(sql, params);
     prefsRow = row;
     demoWrite(s => { s.prefs = [...s.prefs.filter(p => p.member_id !== who.id), row]; });
   } catch { /* the default is a convenience; the points were already saved */ }
@@ -403,15 +402,7 @@ async function rememberChoice(choice) {
  * `{ mode, row }` for the stored row, or null. A failed read throws.
  */
 async function findEarned(id) {
-  const [direct, open, entry] = await db.batch([
-    { sql: "SELECT id, member_id, verifier_id, note, points_requested, status, points_granted, decided_at, created_at FROM app_earn_it__direct_claims WHERE id = ?", params: [id] },
-    { sql: "SELECT id, member_id, note, points_requested, visibility, created_at FROM app_earn_it__open_claims WHERE id = ?", params: [id] },
-    { sql: "SELECT id, member_id, points, note, created_at FROM app_earn_it__entries WHERE id = ?", params: [id] },
-  ]);
-  if (direct?.rows?.[0]) return { mode: MODE_PERSON, row: direct.rows[0] };
-  if (open?.rows?.[0]) return { mode: MODE_ANYONE, row: open.rows[0] };
-  if (entry?.rows?.[0]) return { mode: MODE_NONE, row: entry.rows[0] };
-  return null;
+  return foundEarned(await db.batch(findEarnedBatch(id)));
 }
 
 /** Unknown outcome: the earn stored under the pinned id, or rethrow `e`. */
@@ -440,6 +431,7 @@ async function earn({ note, points, choice }, form) {
   const choiceKey = choiceValue(choice);
   const pinnedChoice = form?.dataset.rowChoice ?? choiceKey;
   const stamp = nowIso();
+  const asked = { id, memberId: who.id, choice, note, points, stamp };
   let sent = { mode: choice.mode, verifierId: choice.verifierId, points, note };
   let savedNote = "";
   const ok = await attempt(async () => {
@@ -451,37 +443,28 @@ async function earn({ note, points, choice }, form) {
       // Remembered only once nothing is left to look for under the old choice.
       if (form) form.dataset.rowChoice = choiceKey;
       try {
-        if (choice.mode === MODE_PERSON) {
-          await db("INSERT INTO app_earn_it__direct_claims (id, member_id, verifier_id, note, points_requested, created_at) VALUES (?, ?, ?, ?, ?, ?)", [id, who.id, choice.verifierId, note, points, stamp]);
-        } else if (choice.mode === MODE_ANYONE) {
-          await db("INSERT INTO app_earn_it__open_claims (id, member_id, note, points_requested, visibility, created_at) VALUES (?, ?, ?, ?, 'everyone', ?)", [id, who.id, note, points, stamp]);
-        } else {
-          await db("INSERT INTO app_earn_it__entries (id, member_id, points, note, created_at) VALUES (?, ?, ?, ?, ?)", [id, who.id, points, note, stamp]);
-        }
+        const { sql, params } = insertEarned(asked);
+        await db(sql, params);
       } catch (e) {
         // Found: an earlier try landed; its success path runs now, once.
         landed = await landedUnheard(e, id);
       }
     }
     if (landed) {
-      const r = landed.row;
-      const was = { mode: landed.mode, verifierId: r.verifier_id ?? "", points: Number(r.points_requested ?? r.points) || 0, note: r.note ?? "" };
+      const was = earnedAs(landed);
       // Edited since that first try: what was stored is kept, and said so.
       if (storedDiffers(was, { mode: choice.mode, verifierId: choice.verifierId ?? "", points, note })) savedNote = SAVED_AS_FIRST;
       sent = was;
     }
     if (form) { delete form.dataset.rowId; delete form.dataset.rowChoice; }
+    const row = landed ? { ...landed.row } : earnedRow(asked);
     if (sent.mode === MODE_PERSON) {
-      // status is left to its default: only the verifier may write it.
-      const row = landed ? { ...landed.row } : { id, member_id: who.id, verifier_id: choice.verifierId, note, points_requested: points, status: "pending", points_granted: null, decided_at: null, created_at: stamp };
       directClaims = [row, ...directClaims.filter(c => c.id !== id)];
       demoWrite(s => { s.directClaims = [row, ...s.directClaims]; });
     } else if (sent.mode === MODE_ANYONE) {
-      const row = landed ? { ...landed.row } : { id, member_id: who.id, note, points_requested: points, visibility: "everyone", created_at: stamp };
       openClaims = [row, ...openClaims.filter(c => c.id !== id)];
       demoWrite(s => { s.openClaims = [row, ...s.openClaims]; });
     } else {
-      const row = landed ? { ...landed.row } : { id, member_id: who.id, points, note, created_at: stamp };
       entries = [row, ...entries.filter(x => x.id !== id)];
       totals = { ...totals, self: totals.self + sent.points };
       demoWrite(s => { s.entries = [row, ...s.entries]; });
@@ -491,12 +474,8 @@ async function earn({ note, points, choice }, form) {
     render();
   }, undefined, form, { action: "save the points", thing: "claim" });
   if (!ok) return false;
-  const ask = `${who.name} asks for ${formatPoints(sent.points)}: ${sent.note}`;
-  if (sent.mode === MODE_PERSON) notify({ title: "Points to verify", body: ask, audience: [sent.verifierId] });
-  if (sent.mode === MODE_ANYONE) {
-    const audience = choices().map(m => m.id);
-    if (audience.length) notify({ title: "Points to verify", body: ask, audience });
-  }
+  const request = verifyRequest(sent, who.name, choices().map(m => m.id));
+  if (request) notify(request);
   await rememberChoice(choice);
   return true;
 }
@@ -512,11 +491,7 @@ async function decide(kind, id, approve, points, form) {
       const claim = directClaims.find(c => c.id === id);
       if (!canDecideDirect(who?.id, claim)) return;
       claimant = claim.member_id;
-      // requireChanges: a claim withdrawn a moment ago must not read as decided.
-      await db.batch([{
-        sql: "UPDATE app_earn_it__direct_claims SET status = ?, points_granted = ?, decided_at = ? WHERE id = ? AND status = 'pending'",
-        params: [status, granted, stamp, id], requireChanges: true,
-      }]);
+      await db.batch(decideDirectBatch({ id, status, granted, stamp }));
       const next = { ...claim, status, points_granted: granted, decided_at: stamp };
       directClaims = directClaims.map(c => (c.id === id ? next : c));
       demoWrite(s => { s.directClaims = s.directClaims.map(c => (c.id === id ? next : c)); });
@@ -525,9 +500,8 @@ async function decide(kind, id, approve, points, form) {
       if (!canDecideOpen(who?.id, claim, decisionsByClaim(openDecisions).get(id))) return;
       claimant = claim.member_id;
       const row = { id: crypto.randomUUID(), claim_id: id, member_id: claim.member_id, decided_by: who.id, status, points_granted: granted, decided_at: stamp };
-      // UNIQUE (claim_id): if someone else got there first, this is refused.
-      await db("INSERT INTO app_earn_it__open_decisions (id, claim_id, member_id, decided_by, status, points_granted, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [row.id, row.claim_id, row.member_id, row.decided_by, row.status, row.points_granted, row.decided_at]);
+      const { sql, params } = insertDecision(row);
+      await db(sql, params);
       openDecisions = [row, ...openDecisions];
       demoWrite(s => { s.openDecisions = [row, ...s.openDecisions]; });
     }
@@ -535,9 +509,7 @@ async function decide(kind, id, approve, points, form) {
     render();
   }, "That claim was already decided or withdrawn.", form, { action: "decide the claim", thing: "claim" });
   if (!ok || !claimant) return;
-  notify(approve
-    ? { title: "Points verified ✅", body: `${who.name} approved ${formatPoints(granted)}.`, audience: [claimant] }
-    : { title: "Points not approved", body: `${who.name} did not approve your claim.`, audience: [claimant] });
+  notify({ ...decisionNotice(who.name, approve, granted), audience: [claimant] });
 }
 
 async function withdraw(kind, id) {
@@ -545,7 +517,7 @@ async function withdraw(kind, id) {
   if (!yes) return;
   await attempt(async () => {
     if (kind === "direct") {
-      await db.batch([{ sql: "DELETE FROM app_earn_it__direct_claims WHERE id = ? AND status = 'pending'", params: [id], requireChanges: true }]);
+      await db.batch(withdrawDirectBatch(id));
       directClaims = directClaims.filter(c => c.id !== id);
       demoWrite(s => { s.directClaims = s.directClaims.filter(c => c.id !== id); });
     } else {
@@ -571,18 +543,15 @@ async function saveGoal(form) {
   if (button) { button.dataset.label = button.textContent; button.disabled = true; button.textContent = "Saving…"; }
   const ok = await attempt(async () => {
     if (id) {
-      const existing = goalById(id);
-      // Lowering the cost can complete a goal; raising it can reopen one.
-      const reached = goalView({ cost_points: cost }, goalProgress.get(id)).reached;
-      const attainedAt = reached ? (existing?.attained_at || nowIso()) : null;
-      await mustChange(await db("UPDATE app_earn_it__goals SET name = ?, note = ?, cost_points = ?, visibility = ?, attained_at = ? WHERE id = ?", [name, note, cost, visibility, attainedAt, id]), "app_earn_it__goals", id);
-      const patch = { name, note, cost_points: cost, visibility, attained_at: attainedAt };
+      const patch = { name, note, cost_points: cost, visibility, attained_at: attainedAtFor(cost, goalProgress.get(id), goalById(id), nowIso()) };
+      const { sql, params } = updateGoal(id, patch);
+      await mustChange(await db(sql, params), "app_earn_it__goals", id);
       goals = goals.map(g => (g.id === id ? { ...g, ...patch } : g));
       demoWrite(s => { s.goals = s.goals.map(g => (g.id === id ? { ...g, ...patch } : g)); });
     } else {
       const row = { id: crypto.randomUUID(), member_id: who.id, name, note, cost_points: cost, visibility, attained_at: null, created_at: nowIso() };
-      await db("INSERT INTO app_earn_it__goals (id, member_id, name, note, cost_points, visibility, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [row.id, row.member_id, row.name, row.note, row.cost_points, row.visibility, row.created_at]);
+      const { sql, params } = insertGoal(row);
+      await db(sql, params);
       goals = [row, ...goals];
       demoWrite(s => { s.goals = [row, ...s.goals]; });
     }
@@ -596,7 +565,7 @@ async function putPoints(goalId, points, form) {
   const who = me();
   const goal = goalById(goalId);
   if (!who || !goal || goal.member_id !== who.id) return;
-  const amount = Math.min(points, maxAllocation(viewOf(goal), balance(totals).available));
+  const amount = allocationAmount(points, viewOf(goal), balance(totals).available);
   if (!amount) return;
   // The id is the form's, minted on its first send and sent on every retry,
   // so a try whose answer was lost is found rather than spent twice.
@@ -606,9 +575,7 @@ async function putPoints(goalId, points, form) {
     let reached = goalView(goal, (goalProgress.get(goalId) ?? 0) + amount).reached;
     let savedNote = "";
     try {
-      const statements = [{ sql: "INSERT INTO app_earn_it__allocations (id, goal_id, member_id, points, created_at) VALUES (?, ?, ?, ?, ?)", params: [row.id, row.goal_id, row.member_id, row.points, row.created_at] }];
-      if (reached) statements.push({ sql: "UPDATE app_earn_it__goals SET attained_at = ? WHERE id = ?", params: [row.created_at, goalId] });
-      await db.batch(statements);
+      await db.batch(allocateBatch(row, reached));
     } catch (e) {
       if (DEMO || !outcomeUnknown(e)) throw e;
       let stored = null;
@@ -649,13 +616,8 @@ async function takeBack(goalId) {
   const yes = await hubConfirm({ message: `Take ${formatPoints(put)} back from ${goal.name}?`, description: "They return to your balance.", confirmLabel: "Take back" });
   if (!yes) return;
   await attempt(async () => {
-    // requireChanges: a goal that is gone (or that this member may no longer
-    // change) rolls the batch back as a 409 instead of reading as taken back.
     try {
-      await db.batch([
-        { sql: "DELETE FROM app_earn_it__allocations WHERE goal_id = ?", params: [goalId] },
-        { sql: "UPDATE app_earn_it__goals SET attained_at = ? WHERE id = ?", params: [null, goalId], requireChanges: true },
-      ]);
+      await db.batch(takeBackBatch(goalId));
     } catch (e) {
       if (DEMO || e?.status !== 409) throw e;
       console.error(e);
@@ -663,7 +625,7 @@ async function takeBack(goalId) {
       await mustChange({ changed: 0 }, "app_earn_it__goals", goalId);
     }
     goalProgress.delete(goalId);
-    totals = { ...totals, spent: Math.max(0, totals.spent - put) };
+    totals = totalsAfterReturn(totals, put);
     goals = goals.map(g => (g.id === goalId ? { ...g, attained_at: null } : g));
     demoWrite(s => {
       s.allocations = s.allocations.filter(a => a.goal_id !== goalId);
@@ -690,7 +652,7 @@ async function deleteGoal(goalId) {
     await mustChange(await db("DELETE FROM app_earn_it__goals WHERE id = ?", [goalId]), "app_earn_it__goals", goalId);
     goals = goals.filter(g => g.id !== goalId);
     goalProgress.delete(goalId);
-    totals = { ...totals, spent: Math.max(0, totals.spent - put) };
+    totals = totalsAfterReturn(totals, put);
     demoWrite(s => {
       s.goals = s.goals.filter(g => g.id !== goalId);
       s.allocations = s.allocations.filter(a => a.goal_id !== goalId);
@@ -864,22 +826,10 @@ function openModal(html) {
 }
 function closeModal() { modalEl?.remove(); modalEl = null; }
 
-/** What the Earn form will do with the chosen verifier, in words. */
-function choiceCopy(choice) {
-  if (choice.mode === MODE_PERSON) {
-    const name = memberName(choice.verifierId);
-    return { button: `Send to ${name}`, hint: `Only you and ${name} see this. The points count once ${name} approves them.` };
-  }
-  if (choice.mode === MODE_ANYONE) {
-    return { button: "Post for anyone", hint: "Everyone here sees this. The points count once the first person approves them." };
-  }
-  return { button: "Log points", hint: "Only you see this. The points count right away." };
-}
-
 function openEarnModal() {
   const current = prefs();
   const others = choices();
-  const copy = choiceCopy(current);
+  const copy = choiceCopy(current, memberName);
   openModal(`
     <form id="earn-form">
       <div class="modal-title">Earn points</div>
@@ -1059,7 +1009,7 @@ document.addEventListener("submit", (event) => {
 // The Earn form says what the chosen verifier means before it is sent.
 document.addEventListener("change", (event) => {
   if (event.target.id !== "f-verifier") return;
-  const copy = choiceCopy(parseChoice(event.target.value));
+  const copy = choiceCopy(parseChoice(event.target.value), memberName);
   const hint = document.getElementById("earn-hint");
   const submit = document.getElementById("earn-submit");
   if (hint) hint.textContent = copy.hint;

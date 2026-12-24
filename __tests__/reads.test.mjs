@@ -41,5 +41,6 @@ describe("first-render reads", () => {
     const named = namedResults(results);
     for (const name of READ_ORDER) expect(named[name]).toEqual([{ name }]);
     expect(namedResults(undefined).prefs).toEqual([]);
+    expect(namedResults([{ rows: [{ id: 1 }] }]).entries).toEqual([]); // an answer cut short
   });
 });

@@ -21,6 +21,9 @@ describe("failureLine", () => {
     expect(failureLine(null, { ...words, found: true })).toBe("You don’t have permission to save the goal.");
     expect(failureLine(null, { ...words, found: true, guarded: true })).toBe("This goal was changed by someone else — check it first.");
     expect(failureLine(null, { ...words, found: null })).toBe("Couldn’t save the goal — try again.");
+    // The re-read is believed over the status: unknown stays unknown, and a row still there was not removed.
+    expect(failureLine({ status: 409 }, { ...words, found: null })).toBe("Couldn’t save the goal — try again.");
+    expect(failureLine({ status: 404 }, { ...words, found: true, guarded: true })).toBe("This goal was changed by someone else — check it first.");
   });
   it("reads a 404 as removed and a 409 as changed when there is no re-read", () => {
     expect(failureLine(err({ status: 404 }), words)).toBe("This goal has been removed.");

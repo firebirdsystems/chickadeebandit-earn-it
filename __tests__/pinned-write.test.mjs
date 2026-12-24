@@ -5,7 +5,7 @@ const err = (props, message = "hub text") => Object.assign(new Error(message), p
 
 describe("outcomeUnknown", () => {
   it("is unknown with no status, a 400, or a 5xx other than 507", () => {
-    for (const e of [new TypeError("Failed to fetch"), err({ status: 0 }), err({ status: 400 }), err({ status: 500 }), err({ status: 503 })]) {
+    for (const e of [undefined, new TypeError("Failed to fetch"), err({ status: 0 }), err({ status: 400 }), err({ status: 500 }), err({ status: 503 })]) {
       expect(outcomeUnknown(e)).toBe(true);
     }
   });
@@ -15,7 +15,7 @@ describe("outcomeUnknown", () => {
     }
   });
   it("reads back on a duplicate: a retry that landed collides on its own pinned id", () => {
-    for (const e of [err({ status: 400, code: "UNIQUE_CONSTRAINT" }), err({ status: 400 }, "UNIQUE constraint failed: x.id")]) {
+    for (const e of [err({ status: 400, code: "UNIQUE_CONSTRAINT" }), err({ status: 400 }, "UNIQUE constraint failed: x.id"), err({ status: 409, code: "UNIQUE_CONSTRAINT" }), err({ status: 409 }, "UNIQUE constraint failed: x.id")]) {
       expect(outcomeUnknown(e)).toBe(true);
     }
   });
