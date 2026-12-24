@@ -1,0 +1,414 @@
+{
+  "scenarios": [
+    {
+      "name": "points earned on your honor go to a goal you set, and both survive a reload",
+      "members": {
+        "worker": "adult"
+      },
+      "steps": [
+        {
+          "action": "open",
+          "as": "worker"
+        },
+        {
+          "action": "expectVisible",
+          "as": "worker",
+          "selector": ".balance"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".balance-number",
+          "text": "0"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "[data-action=\"earn-new\"]"
+        },
+        {
+          "action": "fill",
+          "as": "worker",
+          "selector": "#f-note",
+          "value": "Went for a run"
+        },
+        {
+          "action": "fill",
+          "as": "worker",
+          "selector": "#f-points",
+          "value": "30"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "#earn-submit"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".balance-number",
+          "text": "30"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": "#feed",
+          "text": "Went for a run"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "[data-action=\"goal-new\"]"
+        },
+        {
+          "action": "fill",
+          "as": "worker",
+          "selector": "#f-goal-name",
+          "value": "Day off"
+        },
+        {
+          "action": "fill",
+          "as": "worker",
+          "selector": "#f-goal-cost",
+          "value": "20"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "#goal-form button[type=submit]"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".goal-name",
+          "text": "Day off"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".goal-foot",
+          "text": "0 of 20 points"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "[data-action=\"goal-put\"]"
+        },
+        {
+          "action": "expectVisible",
+          "as": "worker",
+          "selector": "#f-put[value=\"20\"]"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "#put-form button[type=submit]"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".goal-foot",
+          "text": "Reached"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".balance-number",
+          "text": "10"
+        },
+        {
+          "action": "reload",
+          "as": "worker"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".goal-foot",
+          "text": "Reached"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".balance-number",
+          "text": "10"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "[data-action=\"goal-edit\"]"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "[data-action=\"goal-take-back\"]"
+        },
+        {
+          "action": "dialog",
+          "as": "worker",
+          "answer": "accept",
+          "text": "Take 20 points back from Day off?"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".goal-foot",
+          "text": "0 of 20 points"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".balance-number",
+          "text": "30"
+        }
+      ]
+    },
+    {
+      "name": "a claim sent to one person counts only once they approve it, and only they are asked",
+      "members": {
+        "worker": "adult",
+        "boss": "adult"
+      },
+      "steps": [
+        {
+          "action": "open",
+          "as": "worker"
+        },
+        {
+          "action": "expectVisible",
+          "as": "worker",
+          "selector": ".balance"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "[data-action=\"earn-new\"]"
+        },
+        {
+          "action": "fill",
+          "as": "worker",
+          "selector": "#f-note",
+          "value": "Fixed the gate"
+        },
+        {
+          "action": "fill",
+          "as": "worker",
+          "selector": "#f-points",
+          "value": "15"
+        },
+        {
+          "action": "select",
+          "as": "worker",
+          "selector": "#f-verifier",
+          "value": "person:{{boss}}"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "#earn-submit"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".balance",
+          "text": "15 points waiting to be verified"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".balance-number",
+          "text": "0"
+        },
+        {
+          "action": "expectCount",
+          "as": "worker",
+          "selector": "[data-action=\"approve\"]",
+          "count": 0
+        },
+        {
+          "action": "expectVisible",
+          "as": "worker",
+          "selector": "[data-action=\"withdraw\"]"
+        },
+        {
+          "action": "open",
+          "as": "boss"
+        },
+        {
+          "action": "expectText",
+          "as": "boss",
+          "selector": ".row-title",
+          "text": "E2E earn-it-worker · 15 points"
+        },
+        {
+          "action": "click",
+          "as": "boss",
+          "selector": "[data-action=\"review\"]"
+        },
+        {
+          "action": "fill",
+          "as": "boss",
+          "selector": "#f-grant",
+          "value": "12"
+        },
+        {
+          "action": "click",
+          "as": "boss",
+          "selector": "#review-form button[type=submit]"
+        },
+        {
+          "action": "expectCount",
+          "as": "boss",
+          "selector": "[data-action=\"review\"]",
+          "count": 0
+        },
+        {
+          "action": "expectText",
+          "as": "boss",
+          "selector": ".balance-number",
+          "text": "0"
+        },
+        {
+          "action": "reload",
+          "as": "worker"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".balance-number",
+          "text": "12"
+        },
+        {
+          "action": "expectCount",
+          "as": "worker",
+          "selector": "[data-action=\"withdraw\"]",
+          "count": 0
+        }
+      ]
+    },
+    {
+      "name": "a goal whose save failed is saved once by the next try, and only a shared goal reaches anyone else",
+      "members": {
+        "worker": "adult",
+        "other": "adult"
+      },
+      "steps": [
+        {
+          "action": "open",
+          "as": "worker"
+        },
+        {
+          "action": "expectVisible",
+          "as": "worker",
+          "selector": ".balance"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "[data-action=\"goal-new\"]"
+        },
+        {
+          "action": "fill",
+          "as": "worker",
+          "selector": "#f-goal-name",
+          "value": "Running shoes"
+        },
+        {
+          "action": "fault",
+          "as": "worker",
+          "mode": "down"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "#goal-form button[type=submit]"
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": "[data-form-error]",
+          "text": "Couldn’t save the goal — try again."
+        },
+        {
+          "action": "fault",
+          "as": "worker",
+          "mode": "none"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "#goal-form button[type=submit]"
+        },
+        {
+          "action": "expectCount",
+          "as": "worker",
+          "selector": ".goal-name",
+          "count": 1
+        },
+        {
+          "action": "reload",
+          "as": "worker"
+        },
+        {
+          "action": "expectCount",
+          "as": "worker",
+          "selector": ".goal-name",
+          "count": 1
+        },
+        {
+          "action": "expectText",
+          "as": "worker",
+          "selector": ".goal-name",
+          "text": "Running shoes"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "[data-action=\"goal-new\"]"
+        },
+        {
+          "action": "fill",
+          "as": "worker",
+          "selector": "#f-goal-name",
+          "value": "Weekend away"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "#goal-form [name=shared]"
+        },
+        {
+          "action": "click",
+          "as": "worker",
+          "selector": "#goal-form button[type=submit]"
+        },
+        {
+          "action": "expectCount",
+          "as": "worker",
+          "selector": ".goal-name",
+          "count": 2
+        },
+        {
+          "action": "open",
+          "as": "other"
+        },
+        {
+          "action": "expectVisible",
+          "as": "other",
+          "selector": ".balance"
+        },
+        {
+          "action": "expectText",
+          "as": "other",
+          "selector": "#root",
+          "text": "Weekend away"
+        },
+        {
+          "action": "expectNoText",
+          "as": "other",
+          "selector": "#root",
+          "text": "Running shoes"
+        }
+      ]
+    }
+  ]
+}

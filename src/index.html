@@ -420,6 +420,19 @@ async function landedUnheard(e, id) {
   return stored;
 }
 
+/** Unknown outcome: the goal stored under the pinned id, or rethrow `e`. */
+async function goalLandedUnheard(e, id) {
+  if (DEMO || !outcomeUnknown(e)) throw e;
+  let stored = null;
+  try { stored = (await db("SELECT * FROM app_earn_it__goals WHERE id = ?", [id])).rows?.[0] ?? null; } catch (readErr) {
+    console.error(readErr);
+    throw new Error(`create outcome unknown: ${e.message}`, { cause: e });
+  }
+  if (!stored) throw e;
+  console.error(e);
+  return stored;
+}
+
 async function earn({ note, points, choice }, form) {
   const who = me();
   if (!who) return false;
@@ -541,6 +554,7 @@ async function saveGoal(form) {
   const visibility = field(form, "shared").checked ? "everyone" : "private";
   const button = form.querySelector("button[type=submit]");
   if (button) { button.dataset.label = button.textContent; button.disabled = true; button.textContent = "Saving…"; }
+  let savedNote = "";
   const ok = await attempt(async () => {
     if (id) {
       const patch = { name, note, cost_points: cost, visibility, attained_at: attainedAtFor(cost, goalProgress.get(id), goalById(id), nowIso()) };
@@ -549,13 +563,24 @@ async function saveGoal(form) {
       goals = goals.map(g => (g.id === id ? { ...g, ...patch } : g));
       demoWrite(s => { s.goals = s.goals.map(g => (g.id === id ? { ...g, ...patch } : g)); });
     } else {
-      const row = { id: crypto.randomUUID(), member_id: who.id, name, note, cost_points: cost, visibility, attained_at: null, created_at: nowIso() };
-      const { sql, params } = insertGoal(row);
-      await db(sql, params);
-      goals = [row, ...goals];
+      // The id is the form's, minted on its first send and sent on every
+      // retry, so a try whose answer was lost is found, not stored twice.
+      const newId = (form.dataset.rowId ||= crypto.randomUUID());
+      let row = { id: newId, member_id: who.id, name, note, cost_points: cost, visibility, attained_at: null, created_at: nowIso() };
+      try {
+        const { sql, params } = insertGoal(row);
+        await db(sql, params);
+      } catch (e) {
+        const stored = await goalLandedUnheard(e, newId);
+        if (storedDiffers(stored, { name, note, cost_points: cost, visibility })) savedNote = SAVED_AS_FIRST;
+        row = { ...row, ...stored };
+      }
+      delete form.dataset.rowId;
+      goals = [row, ...goals.filter(g => g.id !== newId)];
       demoWrite(s => { s.goals = [row, ...s.goals]; });
     }
     closeModal();
+    error = savedNote;
     render();
   }, undefined, form, { action: "save the goal", thing: "goal" });
   if (!ok && button) { button.disabled = false; button.textContent = "Save"; }
